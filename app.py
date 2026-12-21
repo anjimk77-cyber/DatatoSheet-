@@ -673,6 +673,23 @@ def _farm_pond_status_summary(customer, farm):
 
     return still_running, partial_harvest
 
+def _farm_all_ponds_full_harvested(customer, farm):
+    """True only when EVERY saved pond of this Customer + Farm has "Full H"
+    on its latest row. Used only by the harvest alert email."""
+    df = load_data()
+    required = {"Customer", "Farm Name with Code", "Pond Number", "Date"}
+    if len(df) == 0 or not required.issubset(df.columns):
+        return False
+    df = df[(df["Customer"] == customer) & (df["Farm Name with Code"] == farm)]
+    all_ponds = {str(p).strip() for p in df["Pond Number"]} - {""}
+    dated = df[pd.to_datetime(df["Date"], errors="coerce").notna()]
+    dated_ponds = {str(p).strip() for p in dated["Pond Number"]} - {""}
+    # A pond with no readable Date can't be checked, so don't claim "all".
+    if not all_ponds or all_ponds != dated_ponds:
+        return False
+    still_running, _ = _farm_pond_status_summary(customer, farm)
+    return not still_running
+
 def send_harvest_alert(customer, farm, pond_numbers, harvest_type, harvest_date,
                         harvest_kg="", harvest_abw=""):
     """Best-effort email notification, sent once per Harvest Details
@@ -726,6 +743,15 @@ def send_harvest_alert(customer, farm, pond_numbers, harvest_type, harvest_date,
 
     lines.append("")
     lines.append("- KMN Aqua Services Water Quality & Harvest Details Monitoring System")
+
+    # Only when this Full H completes the whole farm: special subject and
+    # action notice. All other harvest emails stay exactly as before.
+    if harvest_type == "Full H" and _farm_all_ponds_full_harvested(customer, farm):
+        action = ("All Ponds Harvested – Stop Further Feed Supply, "
+                  "Finalize Billing & Collect Outstanding Payment.")
+        subject = f"{action.rstrip('.')} - {farm}"
+        lines = [action, f"All ponds of {farm} are now Full Harvested.", ""] + lines
+
     body = "\n".join(lines)
 
     msg = MIMEText(body)
